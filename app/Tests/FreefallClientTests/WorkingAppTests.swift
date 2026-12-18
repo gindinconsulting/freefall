@@ -29,3 +29,10 @@ import Testing
         #expect(ClientSession.workingApp(lastPID: calculator, actedAgo: .infinity, front: editor, frontAtAction: nil, me: me) == nil)
     }
 }
+
+@Suite struct BasejumpPrivacyTests {
+    @Test func wholeScreenTablesStartOff() {
+        let config = SessionConfig()
+        #expect(!config.screenElements)
+    }
+}

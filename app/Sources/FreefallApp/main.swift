@@ -531,6 +531,14 @@ final class Hotkey {
 
 // MARK: - Entry
 
+// The local preview shares provider URLs with Freefall, but has its own
+// data folder for notes and memory. The acting lock remains machine-wide.
+if Freefall.basejump {
+    setenv("FREEFALL_DATA_DIR", MemoryStore.defaultDirectory.path, 1)
+    setenv("FREEFALL_ADAPTIVE_REASONING", "true", 0)
+    setenv("FREEFALL_SETTLE_QUIET_S", "0.35", 0)
+}
+
 let argv = CommandLine.arguments
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {

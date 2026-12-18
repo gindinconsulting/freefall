@@ -959,6 +959,8 @@ public final class Executor {
             pid = p
         } else {
             guard NSRunningApplication(processIdentifier: expected.pid) != nil else { return fail("no_target_app") }
+            // Never use a whole-screen Drive table after the user changed apps.
+            guard mode != .drive || frontmostPID() == expected.pid else { return fail("stale_target") }
             pid = expected.pid
         }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }

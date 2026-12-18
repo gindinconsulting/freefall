@@ -270,6 +270,9 @@ struct SettingsView: View {
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Toggle("Use accessibility controls with whole-screen capture", isOn: $state.screenElements)
+                Text("Includes app text and control values with screenshots sent to your chosen model. Background mode can include an app behind another window.")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 Toggle("Bring apps Freefall opens to the front", isOn: $state.raiseOpenedApps)
                 Text("Whole screen only. Off: in Background, an app Freefall opens stays behind your windows, where the screenshot cannot show it. On: it comes to the front, so the model and you can see it. Your pointer never moves.")
                     .font(T.callout).foregroundStyle(P.ink2)
@@ -473,7 +476,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
+                    Text("Kept only on this Mac in ~/\(Freefall.dataFolder)/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }

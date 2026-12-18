@@ -175,7 +175,7 @@ public enum InputReadiness {
     }
 
     public static func statusURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/Freefall/readiness.json")
+        home.appendingPathComponent("Library/Application Support").appendingPathComponent(Freefall.profile).appendingPathComponent("readiness.json")
     }
 
     /// Writes the status, readable by this user only. Never throws: a status

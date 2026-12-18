@@ -36,7 +36,7 @@ final class UpdateController: NSObject {
             return URL(fileURLWithPath: p)
         }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Freefall")
+            .appendingPathComponent(Freefall.profile)
     }
 
     init(state: AppState, appURL: URL = Bundle.main.bundleURL,
@@ -51,6 +51,7 @@ final class UpdateController: NSObject {
     /// On launch: count the launch of a just-installed build, watch its brain,
     /// and start the daily timer (which does nothing while the setting is off).
     func start() {
+        guard !Freefall.basejump else { return }
         installer.recordLaunch(version: current)
         state.brainHealth = { [weak self] ok in self?.brainResult(ok: ok) }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.dailyTick() }
@@ -91,6 +92,7 @@ final class UpdateController: NSObject {
     // MARK: - Menu
 
     var menuTitle: String {
+        if Freefall.basejump { return "Basejump local build" }
         switch phase {
         case .idle: return "Check for Updates…"
         case .checking: return "Checking for Updates…"
@@ -102,6 +104,7 @@ final class UpdateController: NSObject {
     }
 
     var menuEnabled: Bool {
+        guard !Freefall.basejump else { return false }
         switch phase {
         case .checking, .downloading, .installing: return false
         default: return true
@@ -123,6 +126,7 @@ final class UpdateController: NSObject {
     // MARK: - Steps
 
     func check(_ trigger: UpdateCheck.Trigger) {
+        guard !Freefall.basejump else { return }
         guard phase == .idle, UpdateCheck.shouldCheck(trigger, dailyOptIn: state.updateDaily, lastCheck: lastCheck) else { return }
         guard let r = runner() else {
             if trigger == .user { fail(BrainLaunch.notInstalledMessage, releases: nil) }

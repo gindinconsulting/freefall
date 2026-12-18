@@ -28,6 +28,7 @@ public struct SessionConfig {
     /// Background opens it behind the user's windows and keyboard focus stays
     /// where it was. Settings > What the model sees.
     public var raiseOpenedApps = false
+    public var screenElements = false  // opt in to whole-screen accessibility context
     public var capture = CaptureOptions()
     /// Private mode with a target app: frames, element tables, AX answers and
     /// the reported frontmost app stay limited to that app.
@@ -201,7 +202,7 @@ public final class ClientSession {
     /// mode opens apps behind the user's windows, and AX reads and presses work there.
     /// When the user has brought another app to the front since, follow the user.
     func workingPID() -> pid_t? {
-        guard config.targetApp == nil, let pid = executor.lastPID,
+        guard config.screenElements, config.mode == .background, config.targetApp == nil, let pid = executor.lastPID,
               let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
         return Self.workingApp(lastPID: pid, actedAgo: clock.now() - lastActedAt, front: Apps.frontmost?.processIdentifier,
                                frontAtAction: frontAtAction, me: ProcessInfo.processInfo.processIdentifier)
@@ -760,13 +761,13 @@ public final class ClientSession {
 
     /// After each frame, read the target app's element table for it and send
     /// it when it changed (else a short `unchanged` note, so the brain knows
-    /// the table it has still holds for this frame). Only with a target app:
+    /// the table it has still holds for this frame). With a target app,
     /// the table holds that app's elements and nothing else (in Private mode,
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
         // Whole screen: the elements of the app being worked in (workingPID), else the frontmost app's.
-        guard config.targetApp != nil || config.captureMode == .screen, !stopped else { return }
+        guard config.targetApp != nil || (config.screenElements && config.captureMode == .screen), !stopped else { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {

@@ -192,7 +192,12 @@ final class AppState: ObservableObject {
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
-    /// Whole screen: apps Freefall opens come to the front (SessionConfig.raiseOpenedApps).
+    @Published var screenElements: Bool {
+        didSet {
+            defaults.set(screenElements, forKey: "screenElements")
+            captureChanged(oldValue != screenElements && captureMode == .screen)
+        }
+    }
     @Published var raiseOpenedApps: Bool {
         didSet { defaults.set(raiseOpenedApps, forKey: "raiseOpenedApps"); session?.raiseOpenedApps = raiseOpenedApps }
     }
@@ -503,6 +508,7 @@ final class AppState: ObservableObject {
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
+        screenElements = d.bool(forKey: "screenElements")
         raiseOpenedApps = d.bool(forKey: "raiseOpenedApps")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
@@ -925,6 +931,7 @@ final class AppState: ObservableObject {
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeFreefall
+        cfg.screenElements = screenElements
         cfg.raiseOpenedApps = raiseOpenedApps
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.drawingsVisible = drawingsVisible
@@ -1559,7 +1566,7 @@ enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
     static var enabled = true
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Freefall.profile)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.json")
     }
