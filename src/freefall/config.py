@@ -123,6 +123,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        "adaptive_reasoning",
+        "settle_quiet_s",
     }
 )
 
@@ -289,6 +291,8 @@ class Config:
     # "none" to turn thinking off on a server that thinks by default. "" =
     # not sent. OpenRouter, DeepSeek and Vercel never send it.
     reasoning_effort: str = ""
+    # Local OpenAI-compatible providers only. Use low effort on a first, low-risk search turn.
+    adaptive_reasoning: bool = False
 
     # storage
     runs_dir: str = "runs"
@@ -604,6 +608,8 @@ def load_config(
         raise ConfigError(
             f"ring_size must be between 1 and {sys.maxsize} (check FREEFALL_RING_SIZE or the config file)"
         )
+    if not 0 <= cfg.settle_quiet_s <= 3:
+        raise ConfigError("settle_quiet_s must be between 0 and 3")
     if cfg.max_turns < 0:
         raise ConfigError(
             "max_turns must be 0 (the mode's default) or more "

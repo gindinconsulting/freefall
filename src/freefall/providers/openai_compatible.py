@@ -43,6 +43,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
+    adaptive_reasoning = False
     vendor = "openai-compatible"
 
     def __init__(
@@ -75,12 +76,12 @@ class OpenAICompatibleProvider:
             h["authorization"] = f"Bearer {self._key}"
         return h
 
-    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
+    def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int, *, effort: str = "") -> dict:
         p = build_payload(self.model, messages, images, max_tokens)
         if self.think_off:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
-            p["reasoning_effort"] = self.reasoning_effort
+            p["reasoning_effort"] = effort or self.reasoning_effort
         return p
 
     async def stream(
@@ -90,6 +91,7 @@ class OpenAICompatibleProvider:
         images: Sequence[Frame] = (),
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
+        effort: str = "",
     ) -> AsyncIterator[str]:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
@@ -97,7 +99,7 @@ class OpenAICompatibleProvider:
         async for ev in sse_json(
             f"{self.base_url}/chat/completions",
             headers=self.headers(),
-            payload=self.payload(messages, images, max_tokens),
+            payload=self.payload(messages, images, max_tokens, **({"effort": effort} if effort else {})),
             timing=self.timing,
             base_url=self.base_url,
             model_spec=self.name,
@@ -107,7 +109,10 @@ class OpenAICompatibleProvider:
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
                 raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
             for choice in ev.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
+                delta = choice.get("delta") or {}
+                if delta.get("reasoning_content") or delta.get("reasoning"):
+                    self.timing.saw_reasoning = True
+                text = delta.get("content")
                 if text:
                     self.timing.mark_token()
                     yield text
@@ -135,7 +140,7 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
     key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
     base_url = config.base_url(vendor)
     think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
-    return OpenAICompatibleProvider(
+    provider = OpenAICompatibleProvider(
         model,
         config.api_key(key_vendor),
         base_url,
@@ -143,3 +148,10 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         think_off=think_off,
         reasoning_effort=config.reasoning_effort,
     )
+    provider.adaptive_reasoning = (
+        getattr(config, "adaptive_reasoning", False)
+        and not think_off
+        and provider.reasoning_effort in {"medium", "high", "xhigh"}
+        and _is_loopback(urlsplit(base_url).hostname)
+    )
+    return provider

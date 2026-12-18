@@ -63,6 +63,7 @@ from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
+from .search import mail_hint, mail_location, pixel_hint, search_button, simple_search, wait_for_results
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -499,6 +500,9 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._mail_submission = None
+        self._mail_query = ""
+        self._submitted_search = ""  # last successful mutation, survives frame and id changes
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -1364,7 +1368,10 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
-        if cmd.verb in MUTATING and self._repeats(cmd):
+        # A button often moves or gets a new table number as results arrive.
+        # Retrying that press blindly can submit the same query over and over.
+        duplicate = bool(self._submitted_search and search_button(cmd) == self._submitted_search)
+        if cmd.verb in MUTATING and (self._repeats(cmd) or duplicate):
             self._not_run(cmd)
             if assessment is not None:
                 assessment.cancel()
@@ -1374,7 +1381,10 @@ class Brain:
             timing.extra["verdict"] = "deny"
             timing.extra["repeat_skipped"] = True
             self._repeat_blocked.append("type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written)
-            self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
+            if duplicate:
+                self.confirmed.append("Skipped duplicate search. Inspect results or wait for loading.")
+            else:
+                self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
@@ -1520,6 +1530,11 @@ class Brain:
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
+                if cmd.verb == "el_type" and element_name(cmd.args["element"]).casefold() == "search mail":
+                    self._mail_query = cmd.args["text"].strip()
+                self._submitted_search = search_button(cmd)
+                if self._submitted_search == "search mail" and self.cfg.settle_quiet_s and not self.cfg.dry_run:
+                    self._mail_submission = mail_location(self.table)
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -1816,6 +1831,15 @@ class Brain:
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app(front)) if self.app_notes else None,
         )
+        if self.cfg.platform == "macos" and not self.cfg.guide and not self.cfg.background:
+            advice = mail_hint(self.task, table, front, started=bool(self._submitted_search))
+            if not advice and not parts["app_notes"]:
+                advice = pixel_hint(self.task, front, table)
+            if advice:
+                parts["hints"] = [*self.hints, advice]
+        short_search = getattr(self.provider, "adaptive_reasoning", False) and simple_search(
+            self.task, turn, self.feedback
+        )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
@@ -1879,7 +1903,8 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        options = {"effort": "low"} if short_search else {}
+        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens, **options)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -1974,6 +1999,9 @@ class Brain:
                 elif not guard.text.strip() and not self._stopping():
                     # A stream of role or usage events can end normally. Sending
                     # the screen again with command feedback would waste a turn.
+                    timing = getattr(self.provider, "timing", None)
+                    if getattr(timing, "truncated", False) and getattr(timing, "saw_reasoning", False):
+                        raise ProviderError("the planner hit its token limit while reasoning, before writing any command")
                     raise ProviderError("the planner returned no text")
                 elif getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
                     # The reply stopped at the token limit in the middle of a
@@ -2223,7 +2251,7 @@ class Brain:
                 self.cfg.settle_quiet_s > 0
                 and not no_change
                 and cmd is not None
-                and (cmd.verb == "open" or (cmd.verb == "press" and "return" in cmd.args.get("keys", [])))
+                and (cmd.verb == "open" or search_button(cmd) or (cmd.verb == "press" and "return" in cmd.args.get("keys", [])))
             ):
                 await self._until_quiet(self.cfg.settle_quiet_s)
             self._last_mutating_cmd = None
@@ -2586,6 +2614,17 @@ class Brain:
                 result.status, result.summary = "asked", self.said[-1]
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
+            if self._mail_submission is not None and self.elements is not None:
+                before, self._mail_submission = self._mail_submission, None
+                if not await wait_for_results(before, self.elements, self._stopping, expected=self._mail_query):
+                    if self._stopping():
+                        result.status, result.summary = "stopped", "Search interrupted"
+                    else:
+                        result.status = "unverified"
+                        result.error = "Gmail did not show a matching search view. The search was not retried."
+                    break
+                # Even a same-turn done was written before the model saw results.
+                self._done_summary = None
             if self._done_summary is not None:
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None

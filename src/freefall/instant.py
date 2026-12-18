@@ -211,6 +211,14 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    # Restrict the conversational prefix to a complete navigation command.
+    # Never strip words from dictation, a path or a multi-step instruction.
+    if resolve_platform(platform) == "macos" and re.fullmatch(
+        r"(?:go ahead and )?open\s+(?:up\s+)?(?:google\s+)?chrome(?:\s+app)?[.!]?", request, re.I
+    ):
+        return Intent("open", text="Google Chrome")
+    if scroll := re.fullmatch(r"(?:go ahead and )?scroll (?:this|the) (?:window|page)(?: (up|down))?[.!]?", request, re.I):
+        return Intent("scroll", dy=(-1 if (scroll[1] or "").lower() == "up" else 1) * DEFAULT_NOTCHES * NOTCH_PX)
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)
